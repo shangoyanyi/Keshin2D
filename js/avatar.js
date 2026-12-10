@@ -4404,6 +4404,7 @@ function updateTargets(time) {
     return;
   }
   if (shapeEdit) { for (const v of LS.VOWELS) oneHot[v] = v === shapeEdit ? 1 : 0; applyVowels(oneHot, 1, 1, 1); }
+  else if (window.__track) window.__track(time / 1000, applyVowels, setExpr, mouse);
   else if (micOn && lip) trackMic();
   else if (talkDemo >= 0) trackTalkDemo(time);
   else if (lipDemo >= 0) trackLipDemo(time);
@@ -5305,6 +5306,8 @@ if (q.has('sim')) {
   const n = Math.round(+q.get('sim') * 60);
   const hold = () => { render(n * 1000 / 60, 1e-6); requestAnimationFrame(hold); };
   requestAnimationFrame(() => { for (let i = 1; i <= n; i++) { skipDraw = i < n; step(i * 1000 / 60, 1 / 60); } hold(); });
+} else if (q.has('ext')) {
+  window.__ext = (t, dt, draw) => { skipDraw = !draw; step(t * 1000, dt); return draw ? view.toDataURL('image/png') : null; };
 } else requestAnimationFrame(frame);
 // 確認の道具（撮影・検査）が見る合図は、手の絵までそろってから立てる（キャラの表示と操作は、それを待たずに始まっている）
 if (HANDS) HANDS.loaded.then(() => { window.__ready = true; }); else window.__ready = true;
