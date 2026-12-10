@@ -2995,9 +2995,25 @@ function makeLayer(drawFn, sel1, sel2, alpha = 1) {
 // ---- 描画リストを組む ------------------------------------------------------
 const draws = [];      // 描く順
 const parts = [];      // 毎フレーム頂点を更新するもの
+// model.json の crownWeld（書かなければ無し = 前と同じ）: { layers: [名前…], y0, y1 }。
+// 頭のてっぺん（y0 より上）では、並べたレイヤーを、どれも同じ動き（後ろの殻に乗った、揺れない頭）にそろえ、y1 へ向かってなめらかに各自の動きへ戻す。
+// 後頭部・後ろの房・前髪の下地は、殻の奥行きが違うので、振り向くと、てっぺんでレイヤーどうしがずれて見えた
+// shell: "front" で、頭頂の前髪の下地（L086 など、前の殻）と同じ動きにそろえる（書かなければ "back"、後ろの殻）
+const CW = model.crownWeld || null, CW_SET = new Set(CW ? CW.layers : []), tmpCW = [0, 0];
+const CW_SHELL = CW && CW.shell === 'front' ? SHELL.clumpFront : SHELL.clumpBack;
 function addPart(L) {
   const p = classify(L);
   if (!p) return null;
+  if (CW_SET.has(L.name)) {
+    const d0 = p.deform;
+    p.deform = (x, y, out) => {
+      d0(x, y, out);
+      const w = 1 - sstep(CW.y0, CW.y1, y);
+      if (w <= 0) return;
+      surfMap(CW_SHELL, x, y, tmpCW); hairPose(x, y, tmpCW);
+      out[0] = lerp(out[0], tmpCW[0], w); out[1] = lerp(out[1], tmpCW[1], w);
+    };
+  }
   p.L = L;
   p.mesh = gridMesh(L, p.cell);
   p.tex = makeTexture(L.img);
