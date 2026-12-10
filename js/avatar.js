@@ -1243,6 +1243,9 @@ const HAIR_BEND = q.has('hairBend') ? +q.get('hairBend') : 1;
 // 前（殻に、点ごとに沿わせる）は、頭の横に大きく張り出した房で、手前の房が狭く・奥の房が広くなった（立体として逆）
 const HAIR_WRAP = clamp(q.has('hairWrap') ? +q.get('hairWrap') : (typeof model.hairWrap === 'number' ? model.hairWrap : 0), 0, 1);
 const CL_N = 24;
+// model.json の hairCurve（書かなければ前と同じ 1.55）: 種類ごとの、根元の振れ角の曲がり方（指数）。{"back": 2} で、後ろの房が t² で揺れ、根元はほとんど動かない
+const HAIR_CURVE = model.hairCurve || {};
+// hairClumps[名前].flare（ラジアン。書かなければ 0）: 揺れているあいだだけ、毛先を外へ開く（＋で画面の右、−で左）。止まると元に戻る
 function clumpPose(x, y, out) {
   const h = sstep(1260, 1750, y) * 0.7;   // 肩より上の横髪は途中で折れず頭に自然についていく
   const a = lerp(Math.atan2(pose.sr, pose.cr), body.roll, h), ca = Math.cos(a), sa = Math.sin(a);
@@ -1261,6 +1264,7 @@ function clumpPart(L, k) {
   const u = clamp((k.tip[0] - HX) / (1.15 * R0), -1, 1), t0 = back ? 0.08 : 0.20, ph = SWAY_INST.length * 1.3;
   const span = len * 1.35, step = span / CL_N;
   // 振れ角の上限（ラジアン）。前髪はコンパクトに、横髪・後ろ髪も形を壊さない範囲でコシのある揺れに
+  const PW = typeof HAIR_CURVE[k.g] === 'number' ? HAIR_CURVE[k.g] : 1.55, FLARE = k.flare || 0;
   const AMAX = k.g === 'bangs' ? 0.26 : k.g === 'side' ? 0.42 : 0.46, IN_MAX = 0.09, sgIn = k.g === 'side' ? (u < 0 ? -1 : 1) : 0;
   const tab = new Float32Array((CL_N + 1) * 3);                     // 軸の上の点ごとの（軸方向の位置、直角方向の位置、向き）
   // hairWrap 用: 房の左右のまん中（頭の中心線から）と、その奥行き
@@ -1278,7 +1282,8 @@ function clumpPart(L, k) {
     for (let i = 1; i <= CL_N; i++) {
       const tt = clamp((i * step / len - t0) / (1 - t0), 0, 1.3);
       // 向き: tt=0 で傾き 0 から滑らかに立ち上がる片持ち梁の曲線（途中でカクッと折れない）
-      let a = HAIR_BEND * (phi * Math.pow(tt, 1.55) + phi2 * 0.72 * Math.pow(tt, 2.3) + by * tt * tt);
+      let a = HAIR_BEND * ((k.amp || 1) * (phi * Math.pow(tt, PW) + phi2 * 0.72 * Math.pow(tt, 2.3) + by * tt * tt)
+        + FLARE * Math.min(1, Math.abs(s.phi) * 3.4) * tt * tt);
       a = AMAX * Math.tanh(a / AMAX);                                        // 振れ角の上限（なめらかに頭打ち）
       if (sgIn && a * sgIn < 0) a = -sgIn * IN_MAX * Math.tanh(-a * sgIn / IN_MAX);   // 顔の横の房は、顔の側へは少ししか入らない（顔に当たる）
       const am = (a + a0) / 2;
