@@ -545,7 +545,7 @@ const CROWN_TOP = clamp(Number(model.crownTopDepth ?? 0), 0, 1);
 const shell = (r, zc, k) => ({ R: crown(r), Zc: (y) => zc * R0 * sstep(40, 420, y), Z0: zero, band: 0, k, bulge: () => 0.1 });
 const SHELL = {
   bangs: shell(440, 1.1, 1), side: shell(508, 1.1, 0.2), cap: shell(508, -0.1, 1),
-  back1: shell(508, -0.3, 1), back2: shell(508, -0.5, 1), bun: shell(508, -0.25, 1),
+  back1: shell(508, -0.3 * BACKZ, 1), back2: shell(508, -0.5 * BACKZ, 1), bun: shell(508, -0.25, 1),
   // 房モデル用: 半幅を広く取り、頭頂から前髪・横髪にかけて奥行きが急変しないようにする（横向き時の途中ゆがみを防ぐ）
   // 前の髪（前髪・横髪・前髪下地）は同じ殻を使い、横向きで房どうしがずれてすき間が開かないようにする
   // model.json の crownTopDepth（0〜1、書かなければ 0）: 頭頂での奥行きの割合。0 = 頭頂は奥行き 0（横向きで頭頂の輪郭が回る側へ滑らない）、1 = 上の奥行きのまま（横向きで頭頂の角が丸く残る）
