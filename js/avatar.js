@@ -492,6 +492,7 @@ const EDGE_BAND = 44;
 const FD = { a: q.has('fdA') ? +q.get('fdA') : 0.5, b: q.has('fdB') ? +q.get('fdB') : 0.72, k: q.has('fdK') ? +q.get('fdK') : 0.8, g: q.has('fdG') ? +q.get('fdG') : 0.14, s: q.has('fdS') ? +q.get('fdS') : 0.25 };
 let z0pFn = null;
 const PCF = q.has('pcf') ? +q.get('pcf') : (+model.pitchChinFlat || 0);   // 実験 51d
+const BACKZ = q.has('backZ') ? +q.get('backZ') : (typeof model.backZ === 'number' ? model.backZ : 1);   // 後ろ髪の房が、左右を向いたときに、顔と逆向きへ動く量の倍率（書かなければ 1 = 前と同じ）
 const CHINZ = q.has('chinZ') ? +q.get('chinZ') : (typeof model.chinZ === 'number' ? model.chinZ : 1);   // あご先の前への出方の倍率（書かなければ 1 = 前と同じ）
 const SKIN = {
   R: (y) => { const f = clamp(y - FACE_ROWS.y0, 0, FACE_ROWS.R.length - 1), i = Math.min(Math.floor(f), FACE_ROWS.R.length - 2); return Math.max(lerp(FACE_ROWS.R[i], FACE_ROWS.R[i + 1], f - i) - EDGE_BAND, 6); },
@@ -549,7 +550,7 @@ const SHELL = {
   // 前の髪（前髪・横髪・前髪下地）は同じ殻を使い、横向きで房どうしがずれてすき間が開かないようにする
   // model.json の crownTopDepth（0〜1、書かなければ 0）: 頭頂での奥行きの割合。0 = 頭頂は奥行き 0（横向きで頭頂の輪郭が回る側へ滑らない）、1 = 上の奥行きのまま（横向きで頭頂の角が丸く残る）
   clumpFront: { R: () => 640, Zc: (y) => lerp(CROWN_TOP * lerp(0.55, 0.90, sstep(40, 620, y)), lerp(0.55, 0.90, sstep(40, 620, y)), sstep(90, 360, y)) * R0, Z0: zero, band: 0, k: 1, bulge: () => 0.08 },
-  clumpBack:  { R: () => 680, Zc: (y) => lerp(-0.22, -0.46, sstep(40, 620, y)) * R0, Z0: zero, band: 0, k: 1, bulge: () => 0.08 },
+  clumpBack:  { R: () => 680, Zc: (y) => lerp(-0.22, -0.46, sstep(40, 620, y)) * R0 * BACKZ, Z0: zero, band: 0, k: 1, bulge: () => 0.08 },
   // 帽子: 上から下まで同じ奥行き・広い半幅（クラゲの傘・垂れの端まで歪まず一体で頭と一緒に動く）
   hat: HD ? { R: () => 960, Zc: (y) => lerp(HD.yawTop, HD.yawBrim, HD.f(y)) * R0, Z0: zero, band: 0, k: 1, bulge: () => 0.05,
     // 上向きと下向きで、奥行きが違う。正面を通るとき、動く速さが急に変わらないように、正面の近く（上下 約 4°）で、なめらかに切り替える
