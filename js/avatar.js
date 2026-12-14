@@ -339,7 +339,9 @@ const prog = (() => {
   const p = gl.createProgram();
   gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es
     in vec2 aPos; in vec2 aUV; out vec2 vUV; out vec2 vScr; uniform vec4 uView; // 中心x, 中心y, 1/半幅x, 1/半幅y
-    void main(){ vec2 p = vec2((aPos.x - uView.x) * uView.z, -(aPos.y - uView.y) * uView.w);
+    uniform vec3 uXf; uniform vec2 uXp;   // 工作台の動き（motion: workbench）: かしげ（ラジアン）・平行移動。ふだんは 0（何もしない）
+    void main(){ vec2 a = aPos + uXf.yz - uXp; float c = cos(uXf.x), s = sin(uXf.x); a = vec2(c * a.x - s * a.y, s * a.x + c * a.y) + uXp;
+      vec2 p = vec2((a.x - uView.x) * uView.z, -(a.y - uView.y) * uView.w);
       vUV = aUV; vScr = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`));
   gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
     precision highp float; in vec2 vUV; in vec2 vScr; out vec4 o;
@@ -386,7 +388,7 @@ const prog = (() => {
 })();
 gl.useProgram(prog);
 const U = {};
-for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint', 'uHairC', 'uHairT', 'uHairHi', 'uRed', 'uKey']) U[n] = gl.getUniformLocation(prog, n);
+for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint', 'uHairC', 'uHairT', 'uHairHi', 'uRed', 'uKey', 'uXf', 'uXp']) U[n] = gl.getUniformLocation(prog, n);
 gl.uniform3f(U.uTint, 1, 1, 1);
 gl.uniform4f(U.uKey, 0, 0, 0, 0);   // 緑を 抜く（実験 50）: ふだんは 効き 0（何もしない = 前と同じ絵）。動画を 描く 間だけ 入れる
 gl.uniform4f(U.uHairC, 0, 0, 1, 1);   // 髪の色: ふだんは 効き 0（何もしない = 前と同じ絵）。髪のレイヤーを 描くときだけ 入れる（下の HAIRC）
@@ -1238,6 +1240,144 @@ function basePart(L, part) {
 //  - 房どうしは、少しずつ違う速さ・大きさで揺れる（tune.strand）。房のすき間からは、下にある物（顔・後ろの房・後頭部）が見える。
 //   hairClumps[名前] = { g: 種類（'bangs'・'side'・'back'）, root・tip: 根元と毛先（モデルの座標） }
 // ?hairBend= で、曲がる大きさの倍率を試せる
+// ---- 工作台の動き（model.json の motion: "workbench"。書かなければ、無し = 前と同じ）----------------
+// my-gemini-live2d-rigger の工作台（workbench_src.html）と同じ式で、頭を動かす。引擎の頭の向き（横・上下・かしげ）は 0 にして、
+// 目・口・まばたき・表情・体の呼吸だけ、引擎で動かす。そのうえで、レイヤーごとに、工作台の「平行移動 ＋ 頭の支点 (1500, 860) まわりのかしげ」を、
+// 描くときに足す（uXf）。髪は、工作台の縦の切り分け（上は頭頂・下は毛先、毛先だけ hairPhi で揺れる）を、点ごとの式にしたもの。
+// 工作台の px は 0.38 倍の絵の上の値なので、WB_S 倍する。レイヤーは、標準の番号（L000〜）で見分ける。URL の wb=0 で、この動きを止める
+const WB = model.motion === 'workbench' && q.get('wb') !== '0';
+const WB_S = 1 / 0.38, WB_PIV = [1500, 860];
+const WBS = { B: 0, Y: 0, P: 0, R: 0, hairPhi: 0, hairVel: 0, ribPhi: 0, ribVel: 0, prevY: null, t: 0 };
+if (WB) window.__wb = WBS;
+function wbStep(dt, time) {
+  WBS.t = time / 1000;
+  WBS.B = Math.sin(WBS.t * 2.0) * 3.0;   // 工作台の呼吸（breath。breathAmp = 1）
+  const d = Math.min(0.05, dt);
+  if (d < 1e-4) return;
+  const vel = WBS.prevY === null ? 0 : (WBS.Y - WBS.prevY) / Math.max(d, 0.008); WBS.prevY = WBS.Y;
+  const th = -vel * 0.022 - WBS.R * 0.0045;
+  WBS.hairVel += (34 * (th - WBS.hairPhi) - 6.2 * WBS.hairVel) * d; WBS.hairPhi = clamp(WBS.hairPhi + WBS.hairVel * d, -0.22, 0.22);
+  const tr = -vel * 0.025 - WBS.R * 0.005 + 0.015 * Math.sin(WBS.t * 2.2);
+  WBS.ribVel += (30 * (tr - WBS.ribPhi) - 4.2 * WBS.ribVel) * d; WBS.ribPhi = clamp(WBS.ribPhi + WBS.ribVel * d, -0.25, 0.25);
+}
+function wbRoleOf(L) {
+  const i = L.id;
+  if (i <= 8 || (i >= 86 && i <= 95 && i !== 91)) return 'hair';
+  if (i === 91) return 'ahoge';
+  if (i === 96 || i === 97) return 'cat';
+  if (i >= 98 && i <= 101) return 'acc';
+  if (i === 16) return 'earR'; if (i === 17) return 'earL';
+  if (i === 43 || i === 44 || i === 64 || i === 65 || (i >= 107 && i <= 114)) return 'iris';
+  if (i === 18 || (i >= 103 && i <= 105)) return 'face';
+  if (i === 19) return 'fshadow';
+  if (i === 20) return 'nose';
+  if ((i >= 21 && i <= 85) || i === 102 || (i >= 106 && i <= 114)) return 'feat';
+  if (i === 9) return 'neck';
+  if (i === 10 || i === 13 || i === 14 || i === 15) return 'torso';
+  if (i === 11 || i === 12) return 'rib';
+  if (i >= 119 && i <= 124) return 'arm';
+  if (i === 118) return 'hip';
+  return null;
+}
+// 役ごとの 平行移動（工作台の px）。戻り値: 頭のかしげで回すか
+function wbRoleOff(role, o) {
+  // 上半身（頭を含む）は、工作台の腰の上下（hipBobY = breath * 0.55）に乗る。頭の部品は、さらに breath * 0.45 など
+  const Y = WBS.Y, P = WBS.P, B = WBS.B, hip = B * 0.55, hx = 14 * Y, hy = 10 * P + B * 0.45, fx = 25 * Y, fy = 14 * P + B * 0.45;
+  let r = true;
+  switch (role) {
+    case 'face': o[0] = hx; o[1] = hy; break;
+    case 'fshadow': o[0] = hx + (fx * 1.04 - hx) * 0.65; o[1] = hy + 1.5; break;
+    case 'nose': o[0] = 29 * Y; o[1] = 16 * P + B * 0.45; break;
+    case 'feat': o[0] = fx; o[1] = fy; break;
+    case 'iris': o[0] = fx + 6.5 * Y; o[1] = fy + 4.5 * P; break;   // 瞳: 五官の動き ＋ 視線（gazeX = yawNorm * 6.5）
+    case 'earR': o[0] = hx + Math.max(0, -Y) * 22; o[1] = 6 * P + B * 0.45; break;
+    case 'earL': o[0] = hx - Math.max(0, Y) * 22; o[1] = 6 * P + B * 0.45; break;
+    case 'cat': o[0] = fx * 0.4; o[1] = 4.5 * P + B * 0.9; break;
+    case 'ahoge': o[0] = fx * 0.4 * 0.85; o[1] = 4.5 * P + B * 0.9; r = false; break;
+    case 'acc': o[0] = hx * 0.9; o[1] = 5 * P + B * 0.95; break;
+    case 'hair': o[0] = 0; o[1] = 0; break;   // 髪は、点ごとの式で動かす（下の wbHair）。ここでは かしげだけ
+    case 'neck': o[0] = 3 * Y; o[1] = B * 0.28; r = false; break;
+    case 'torso': o[0] = 0; o[1] = B * 0.22; r = false; break;
+    case 'rib': o[0] = 0; o[1] = B * 0.4; r = false; break;
+    case 'arm': o[0] = Y * 1.0; o[1] = B * 0.22; r = false; break;
+    case 'hip': o[0] = 0; o[1] = 0; r = false; break;
+    default: o[0] = o[1] = 0; return false;
+  }
+  o[1] += hip;
+  return r;
+}
+const WB_O = [0, 0];
+let wbXfOn = false;
+function setXf(role) {
+  if (!WB) return;
+  if (!role) { if (wbXfOn) { gl.uniform3f(U.uXf, 0, 0, 0); wbXfOn = false; } return; }
+  const r = wbRoleOff(role, WB_O);
+  gl.uniform3f(U.uXf, r ? WBS.R * DEG : 0, WB_O[0] * WB_S, WB_O[1] * WB_S); gl.uniform2f(U.uXp, WB_PIV[0], WB_PIV[1]); wbXfOn = true;
+}
+const wbXfWrap = (role, fn) => () => { setXf(role); fn(); setXf(null); };
+// 髪: 工作台の drawDeformedLayer（縦の切り分け）を、点ごとの式に
+function wbHair(L, f) {
+  const root = L.y, len = L.h;
+  return { cell: 24, deform: (x, y, out) => {
+    const t = clamp((y - root) / len, 0, 1), w = sstep(f.b0, f.b1, t), tt = f.tip > 0 ? Math.max(0, (t - f.tip) / (1 - f.tip)) : t;
+    const g = f.get();
+    out[0] = x + (g[0] + (g[1] - g[0]) * w + g[4] * tt * tt) * WB_S;
+    out[1] = y + (g[2] + (g[3] - g[2]) * w) * WB_S;
+    headPose(out);
+  } };
+}
+function wbClassify(L) {
+  const i = L.id, G = [0, 0, 0, 0, 0];
+  const Y = () => WBS.Y, hx = () => 14 * Y(), hy = () => 10 * WBS.P + WBS.B * 0.45, fx = () => 25 * Y(), by = () => 4.5 * WBS.P + WBS.B * 0.25;
+  const crownX = () => hx() * 0.38, crownY = () => hy() * 0.72 + by() * 0.28;
+  if (i === 0) return wbHair(L, { b0: 0.08, b1: 0.52, tip: 0, get: () => {   // 後頭部（後頭部奥 L115 が無いモデルの式）
+    const q0 = (WBS.hairPhi * 0.26 + 0.0014 * Math.sin(WBS.t * 1.5)) * 220;
+    G[0] = fx() * 0.84; G[1] = fx() * 0.62; G[2] = hy() * 0.92; G[3] = hy() * 0.78; G[4] = q0 * 0.35; return G; } });
+  if (i >= 1 && i <= 8) {
+    const idx = [1, 5, 7, 2, 3, 6, 8, 4].indexOf(i), outer = i === 2 || i === 4, inner = i === 5 || i === 6, long = i === 7 || i === 8, left = i === 1 || i === 2 || i === 5 || i === 7;
+    const amp = long ? 0.82 : inner ? 0.78 : outer ? 0.76 : 0.70, bz = long ? 0.0024 : (inner || outer) ? 0.0022 : 0.0020, ph = left ? 0.35 : 0.95;
+    return wbHair(L, { b0: 0.08, b1: 0.52, tip: 0, get: () => {
+      const fl = Math.min(1, Math.abs(WBS.hairPhi) * 2.2);
+      G[0] = crownX(); G[1] = -11 * Y(); G[2] = crownY(); G[3] = by();
+      G[4] = (WBS.hairPhi * amp + bz * Math.sin(WBS.t * 1.55 + ph + idx * 0.18)) * 280 + (long ? (left ? -6 : 6) : inner ? (left ? -4 : 4) : 0) * fl; return G; } });
+  }
+  if (i === 86) return wbHair(L, { b0: 0, b1: 0.58, tip: 0, get: () => { G[0] = crownX(); G[1] = hx() * 1.05; G[2] = crownY(); G[3] = hy(); G[4] = 0; return G; } });
+  if (i >= 87 && i <= 95 && i !== 91) {
+    const bang = i >= 93, idx = Math.max(0, [88, 90, 87, 89, 93, 94, 95].indexOf(i)), amp = bang ? 0.55 : 0.45;
+    return wbHair(L, { b0: 0.22, b1: 0.85, tip: 0.25, get: () => {
+      G[0] = hx(); G[1] = bang ? fx() * 1.04 : hx() * 1.06; G[2] = hy(); G[3] = hy();
+      G[4] = (WBS.hairPhi * amp + 0.0022 * Math.sin(WBS.t * 1.6 + idx)) * 220; return G; } });
+  }
+  const rotAbout = (px, py, degFn, post) => ({ cell: 30, deform: (x, y, out) => {
+    const a = degFn() * DEG, c = Math.cos(a), s = Math.sin(a), rx = x - px, ry = y - py;
+    out[0] = px + rx * c - ry * s; out[1] = py + rx * s + ry * c; post(out);
+  } });
+  const toHead = (o) => headPose(o), toBody = (o) => { const x = o[0], y = o[1]; bodyT(x, y, o); };
+  if (i === 100) return rotAbout(L.x + L.w * 0.5, L.y, () => -WBS.R * 0.35 + WBS.hairPhi * 28 + Math.sin(WBS.t * 1.9) * 1.2, toHead);   // 髪飾りの流蘇
+  if (i === 91) return rotAbout(L.x + L.w * 0.86, L.y + L.h * 0.92, () => WBS.R * 1.05 + WBS.hairPhi * 22 + Math.sin(WBS.t * 2.6) * 2.2, toHead);   // アホ毛
+  if (i === 98 || i === 99 || i === 101) return { cell: 40, deform: (x, y, out) => { out[0] = x; out[1] = y; headPose(out); } };
+  if (i === 96 || i === 97) return { cell: 40, deform: (x, y, out) => { out[0] = x; out[1] = y; headPose(out); } };
+  if (i >= 119 && i <= 124) {   // 腕: 工作台の 肩 → ひじ → 手首 の順の回転（FK）。呼吸に合わせて、少しだけ揺れる
+    const right = i === 119 || i === 121 || i === 122, seg = (i === 119 || i === 120) ? 0 : (i === 121 || i === 123) ? 1 : 2;
+    const S = right ? [1110, 1260] : [1890, 1260], E = right ? [1038.5, 1825] : [1961.5, 1825], W = right ? [794, 2665.8] : [2206, 2665.6], sg = right ? 1 : -1;
+    const rot = (o, c, deg) => { const a = deg * DEG, cs = Math.cos(a), sn = Math.sin(a), rx = o[0] - c[0], ry = o[1] - c[1]; o[0] = c[0] + rx * cs - ry * sn; o[1] = c[1] + rx * sn + ry * cs; };
+    return { cell: 30, deform: (x, y, out) => {
+      const t = WBS.t; out[0] = x; out[1] = y;
+      if (seg >= 2) rot(out, W, sg * Math.sin(t * 2.0 - 1.3) * 1.5);
+      if (seg >= 1) rot(out, E, sg * Math.sin(t * 2.0 - 0.9) * 1.2);
+      rot(out, S, sg * Math.sin(t * 2.0 - 0.5) * 0.9 + WBS.ribPhi * 4.5 + WBS.Y * 1.2);
+      const xx = out[0], yy = out[1]; bodyT(xx, yy, out);
+    } };
+  }
+  if (i === 118) return { cell: 24, deform: (x, y, out) => {   // スカート: 腰の 6% は とめて、すそを 振り子のように
+    const t = clamp((y - L.y) / L.h, 0, 1), w = sstep(0.06, 0.92, t), sk = -(WBS.ribPhi * 6.5 + Math.sin(WBS.t * 1.8) * 0.6) * 2.6;
+    const xx = x + (sk * 0.55 * w + sk * 0.55 * t * t) * WB_S, yy = y + Math.abs(sk) * 0.06 * w * WB_S;
+    bodyT(xx, yy, out);
+  } };
+  if (i === 11) return rotAbout(L.x + L.w * 0.5, L.y + L.h * 0.08, () => WBS.ribPhi * 24, toBody);   // 領巾
+  if (i === 12) return rotAbout(L.x + L.w * 0.55, L.y + L.h * 0.04, () => WBS.ribPhi * 12, toBody);   // 圍巾の垂れ（領巾の半分）
+  return null;
+}
 const CLUMPS = model.hairClumps || null;
 const HAIR_BEND = q.has('hairBend') ? +q.get('hairBend') : 1;
 // model.json の hairWrap（0〜1。書かなければ 0 = 前と同じ。?hairWrap= で試せる）: 後ろの房を、形を保ったまま、頭のまわりを回る塊として動かす。
@@ -1804,6 +1944,7 @@ function eyeFollowPart(sel) {
 }
 function classify(L) {
   const n = L.name, path = L.path;
+  if (WB) { const r = wbClassify(L); if (r) return r; }
   if (PHYS_BY_LAYER[n]) return physPart(L, PHYS_BY_LAYER[n]);
   // model.json の eyeAttach（レイヤーの名前の一覧。書かなければ、無し = 前と同じ）: 肌の絵から分けた、目のすぐ下の印（ほほの斜線・点）。
   // 肌の絵に入れたままだと、下を向くと、目が印の上へ滑って隠れ、上を向くと、印が口の横まで取り残される。顔の輪郭の内側だけに描く
@@ -3008,6 +3149,7 @@ const CW_SHELL = CW && CW.shell === 'front' ? SHELL.clumpFront : SHELL.clumpBack
 function addPart(L) {
   const p = classify(L);
   if (!p) return null;
+  if (WB) p.wbRole = wbRoleOf(L);
   if (CW_SET.has(L.name)) {
     const d0 = p.deform;
     p.deform = (x, y, out) => {
@@ -3307,6 +3449,13 @@ function render(time, dt) {
     F.yaw = clamp(F.yaw + gkAdd.yaw, P_OF.yaw.min, P_OF.yaw.max); F.pitch = clamp(F.pitch + gkAdd.pitch, P_OF.pitch.min, P_OF.pitch.max); F.roll = clamp(F.roll + gkAdd.roll, P_OF.roll.min, P_OF.roll.max);
   }
   if (tq.arc) F.pitch = clamp(F.pitch + tq.arc, P_OF.pitch.min, P_OF.pitch.max);
+  if (WB) {   // 工作台の動き: 頭の向きは 工作台の式で動かすので、引擎の頭の向きは 0 にする（yawNorm = 角度 / 30°、pitchNorm = 角度 / 22°。工作台の上下は ＋ が下向き）
+    WBS.Y = (F.yaw / 30) * tune.yawMax / 30;
+    WBS.P = -((F.pitch / 25) * (F.pitch > 0 ? tune.upMax : tune.downMax)) / 22;
+    WBS.R = (F.roll / 25) * tune.rollMax;
+    F.yaw = 0; F.pitch = 0; F.roll = 0;
+    wbStep(dt, time);
+  }
   browAdd.R = life.on ? life.browR : 0; browAdd.L = life.on ? life.browL : 0;   // 片方の眉だけ上げる
   body.life = life.on ? life.by : 0;
   leanS = life.on ? clamp(1 + life.lean, 0.94, 1.06) : 1;   // 前後の動き
@@ -3364,6 +3513,7 @@ function render(time, dt) {
   body.breath = (breath * 0.5 + 0.5) * (1 + 0.25 * bm1) * USER.body * bA;
   body.sh = idle ? (breath * 0.5 + 0.5) * 3.2 * bm * bA : 0;
   body.hb = idle ? Math.sin(bp - 0.5 * bm1 + 0.45 * bm1 * Math.sin(bp - 0.5 * bm1)) * USER.body * bA : 0;   // 頭は、体より少し遅れて上下する
+  if (WB) { body.breath = 0; body.sh = 0; body.hb = 0; }   // 工作台の動き: 呼吸は 工作台の式（WBS.B）で動かす
   // 体は、頭の動きに少し遅れてついてくる（ばね。少し行きすぎてから落ち着く）
   const singR = singStep(time / 1000, dt);   // 実験 43: 歌っている間の 体の揺れ（0 = 歌っていない）
   const swayT = F.bodyX * 46 + F.yaw * 0.55 + (idle ? Math.sin(time * 0.0007) * 4 * USER.body : 0), rollT = F.roll * DEG * 0.12 + F.bodyX * 0.02 + singR;
@@ -3461,10 +3611,10 @@ function render(time, dt) {
   gl.uniform1i(U.uMode, 2);
   gl.blendFunc(gl.ONE, gl.ONE);
   gl.blendEquation(gl.MAX);
-  gl.colorMask(true, false, false, false); drawRaw(pFace.mesh, pFace.tex, 1);
+  gl.colorMask(true, false, false, false); setXf(pFace.wbRole); drawRaw(pFace.mesh, pFace.tex, 1); setXf('feat');
   gl.colorMask(false, true, false, false); drawRaw(pWhiteR.mesh, pWhiteR.tex, pWhiteR.alpha());
   gl.colorMask(false, false, true, false); drawRaw(pWhiteL.mesh, pWhiteL.tex, pWhiteL.alpha());
-  gl.colorMask(false, false, false, true); if (!keyMouth) mouth.drawMask();
+  gl.colorMask(false, false, false, true); if (!keyMouth) mouth.drawMask(); setXf(null);
   gl.colorMask(true, true, true, true);
   gl.blendEquation(gl.FUNC_ADD);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -3476,7 +3626,7 @@ function render(time, dt) {
   let eyeW = 0, mouthW = 0, eyePlateDone = false;
   for (const pp of PLATES) { const w = diffW[pp.diff] || 0; if (pp.plate === 'eye') eyeW = Math.max(eyeW, w); else mouthW = Math.max(mouthW, w); }
   const drawPlates = (kind) => {
-    for (const pp of PLATES) { if (pp.plate !== kind) continue; const a = (diffW[pp.diff] || 0) * pp.L.opacity; if (a <= 0.003) continue; if (GK.g) gkView('face'); if (GK.dark || curTint) gkTint(kind === 'eye' ? 'eye' : 'face'); setBlend(false); setMask(pp.sel1, pp.sel2); drawRaw(pp.mesh, pp.tex, a); }
+    for (const pp of PLATES) { if (pp.plate !== kind) continue; const a = (diffW[pp.diff] || 0) * pp.L.opacity; if (a <= 0.003) continue; if (GK.g) gkView('face'); if (GK.dark || curTint) gkTint(kind === 'eye' ? 'eye' : 'face'); setBlend(false); setMask(pp.sel1, pp.sel2); setXf(WB ? wbRoleOf(pp.L) : null); drawRaw(pp.mesh, pp.tex, a); setXf(null); }
   };
   let shLate = null;   // 顔の影（GK.dark）の間は、前髪の影を、鼻のあとに描く（鼻の絵の 明るい影が、濃い影の上に 浮いて見えた）
   for (const d of draws) {
@@ -3488,15 +3638,15 @@ function render(time, dt) {
     if (d.mouth && mouthW > 0.5) { drawPlates('mouth'); continue; }
     if (GK.g) gkView(d.p ? gkClass(d.p.L) : 'face');
     if (GK.dark || curTint) gkTint(d.keyEye || (d.p && (d.p.L.path.startsWith('頭/顔/瞳') || (d.p.diff && d.p.sel2 !== NONE))) ? 'eye' : d.p ? (d.p.L.name === '鼻' ? 'nose' : gkClass(d.p.L)) : 'face');
-    if (d.mouth) { setBlend(false); if (keyMouth) makeLayer(keyMouth.draw, FACE, NONE); else mouth.draw(); continue; }
+    if (d.mouth) { setBlend(false); if (keyMouth) makeLayer(WB ? wbXfWrap('feat', keyMouth.draw) : keyMouth.draw, FACE, NONE); else { setXf('feat'); mouth.draw(); setXf(null); } continue; }
     if (d.keyEye) {   // キーの形の目: 下まつげ・二重の線を重ねてから、まつげ（キーの絵を重みで足した 1 枚）を重ねる
       const ke = eyes[d.keyEye].ke, free = tune.lash > 0 ? NONE : FACE;
-      if (d.over) { if (showHair) makeLayer(() => ke.drawLash(0), free, NONE, d.over); continue; }
+      if (d.over) { if (showHair) makeLayer(wbXfWrap('feat', () => ke.drawLash(0)), free, NONE, d.over); continue; }
       // model.json の eyeLineClip: 下まつげ・目尻の線・二重の線（肌の上の線）は、顔の輪郭の内側だけに描く（書かなければ、まつげと同じ = 前と同じ）。
       // tune.lash で、上まつげを輪郭の外へ出すモデルでは、奥の目が輪郭をまたぐと、下まぶたの赤い線だけが、輪郭の外の髪の上に浮いて見える
-      setBlend(false); setMask(model.eyeLineClip ? FACE : free, NONE); ke.drawUnder();
-      if (Array.isArray(model.lidShadow)) makeLayer(() => ke.drawLash(model.lidShadow[0]), d.keyEye === 'R' ? EYE_R : EYE_L, FACE, model.lidShadow[1]);   // 上まぶたの影（白目と瞳の上だけ）
-      makeLayer(() => ke.drawLash(0), free, NONE);
+      setBlend(false); setMask(model.eyeLineClip ? FACE : free, NONE); setXf('feat'); ke.drawUnder(); setXf(null);
+      if (Array.isArray(model.lidShadow)) makeLayer(wbXfWrap('feat', () => ke.drawLash(model.lidShadow[0])), d.keyEye === 'R' ? EYE_R : EYE_L, FACE, model.lidShadow[1]);   // 上まぶたの影（白目と瞳の上だけ）
+      makeLayer(wbXfWrap('feat', () => ke.drawLash(0)), free, NONE);
       continue;
     }
     const p = d.p, L = p.L;
@@ -3512,7 +3662,7 @@ function render(time, dt) {
     if (hc) hairCol(true);
     const rd = gkAdd.red > 0.001 && (p.redK === undefined ? (p.redK = L.name === '輪郭ベース' || L.name === '首' || /^耳[RL]?$/.test(L.name)) : p.redK);   // 顔が 下から 赤く 染まる（実験 28）: 肌の絵（顔・首・耳）だけ
     if (rd) { const yl = RED_Y[0] + (RED_Y[1] - RED_Y[0]) * gkAdd.red; gl.uniform4f(U.uRed, (yl - L.y) / L.h, 34 / L.h, Math.min(1, gkAdd.red * 8), 0); }
-    drawRaw(p.mesh, p.tex, a);
+    setXf(p.wbRole); drawRaw(p.mesh, p.tex, a); setXf(null);
     if (rd) gl.uniform4f(U.uRed, 0, 1, 0, 0);
     if (hc) hairCol(false);
     if (d.tint) { gl.uniform3f(U.uTint, 1, 1, 1); curTint = null; }
