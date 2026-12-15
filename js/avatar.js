@@ -1262,7 +1262,7 @@ function wbStep(dt, time) {
 }
 function wbRoleOf(L) {
   const i = L.id;
-  if (i <= 8 || (i >= 86 && i <= 95 && i !== 91)) return 'hair';
+  if (i <= 8 || i === 115 || (i >= 86 && i <= 95 && i !== 91)) return 'hair';
   if (i === 91) return 'ahoge';
   if (i === 96 || i === 97) return 'cat';
   if (i >= 98 && i <= 101) return 'acc';
@@ -1326,7 +1326,37 @@ function wbHair(L, f) {
     headPose(out);
   } };
 }
+// model.json の wbHair: 2（書かなければ 1 = Rin の工作台の式 = 前と同じ）。工作台 v0.1.3（日和）の髪の式: 頭頂は 1 点にロック（crownX = hx*0.03）、
+// 後頭部奥 L115 を足し、後ろの房は 0.28〜0.78 で視差へ移り、前髪・前髪の房は頭に剛体でついていく（根元から毛先まで同じ平行移動）
+const WB_HAIR2 = model.wbHair === 2;
+function wbClassifyHair2(L) {
+  const i = L.id, G = [0, 0, 0, 0, 0];
+  const Y = () => WBS.Y, hx = () => 14 * Y(), hy = () => 10 * WBS.P + WBS.B * 0.45, bx = () => -11 * Y(), by = () => 4.5 * WBS.P + WBS.B * 0.25;
+  const crownX = () => hx() * 0.03, crownY = () => hy() * 0.72 + by() * 0.28;
+  const occ = !!(model.layers || []).some((l) => l.id === 115 && l.w > 1);
+  if (i === 115) return wbHair(L, { b0: 0.28, b1: 0.78, tip: 0, get: () => { G[0] = crownX(); G[1] = bx() * 0.18; G[2] = crownY(); G[3] = by() * 0.85; G[4] = 0; return G; } });
+  if (i === 0) return wbHair(L, { b0: 0.28, b1: 0.78, tip: 0, get: () => {
+    const q0 = (WBS.hairPhi * 0.24 + 0.0014 * Math.sin(WBS.t * 1.5)) * 200;
+    G[0] = crownX(); G[1] = bx() * 0.22; G[2] = crownY(); G[3] = by() * 0.9; G[4] = occ ? q0 : q0 * 0.35; return G; } });
+  if (i >= 1 && i <= 8) {
+    const idx = [1, 5, 7, 2, 3, 6, 8, 4].indexOf(i), outer = i === 2 || i === 4, inner = i === 5 || i === 6, long = i === 7 || i === 8, left = i === 1 || i === 2 || i === 5 || i === 7;
+    const amp = long ? 0.82 : inner ? 0.78 : outer ? 0.76 : 0.70, bz = long ? 0.0024 : (inner || outer) ? 0.0022 : 0.0020, ph = left ? 0.35 : 0.95;
+    return wbHair(L, { b0: 0.28, b1: 0.78, tip: 0, get: () => {
+      const fl = Math.min(1, Math.abs(WBS.hairPhi) * 2.2);
+      G[0] = crownX(); G[1] = bx() * 0.25; G[2] = crownY(); G[3] = by() * 0.92;
+      G[4] = (WBS.hairPhi * amp + bz * Math.sin(WBS.t * 1.55 + ph + idx * 0.18)) * 280 + (long ? (left ? -6 : 6) : inner ? (left ? -4 : 4) : 0) * fl; return G; } });
+  }
+  if (i === 86) return wbHair(L, { b0: 0.02, b1: 1.0, tip: 0, get: () => { G[0] = crownX(); G[1] = hx() * 1.05; G[2] = crownY(); G[3] = hy(); G[4] = 0; return G; } });
+  if (i >= 87 && i <= 95 && i !== 91) {
+    const bang = i >= 93, idx = Math.max(0, [88, 90, 87, 89, 93, 94, 95].indexOf(i));
+    return wbHair(L, { b0: 0, b1: 1, tip: bang ? 0 : 0.45, get: () => {
+      G[0] = hx(); G[1] = hx(); G[2] = hy(); G[3] = hy();
+      G[4] = bang ? 0 : (WBS.hairPhi * 0.36 + 0.0018 * Math.sin(WBS.t * 1.6 + idx)) * 180; return G; } });
+  }
+  return null;
+}
 function wbClassify(L) {
+  if (WB_HAIR2) { const r2 = wbClassifyHair2(L); if (r2) return r2; }
   const i = L.id, G = [0, 0, 0, 0, 0];
   const Y = () => WBS.Y, hx = () => 14 * Y(), hy = () => 10 * WBS.P + WBS.B * 0.45, fx = () => 25 * Y(), by = () => 4.5 * WBS.P + WBS.B * 0.25;
   const crownX = () => hx() * 0.38, crownY = () => hy() * 0.72 + by() * 0.28;
@@ -1359,7 +1389,8 @@ function wbClassify(L) {
   if (i === 96 || i === 97) return { cell: 40, deform: (x, y, out) => { out[0] = x; out[1] = y; headPose(out); } };
   if (i >= 119 && i <= 124) {   // 腕: 工作台の 肩 → ひじ → 手首 の順の回転（FK）。呼吸に合わせて、少しだけ揺れる
     const right = i === 119 || i === 121 || i === 122, seg = (i === 119 || i === 120) ? 0 : (i === 121 || i === 123) ? 1 : 2;
-    const S = right ? [1110, 1260] : [1890, 1260], E = right ? [1038.5, 1825] : [1961.5, 1825], W = right ? [794, 2665.8] : [2206, 2665.6], sg = right ? 1 : -1;
+    const J = (model.joints && (right ? model.joints.armR : model.joints.armL)) || null;   // 腕の関節は 1 人 1 組（model.joints.armR/armL。書かなければ Rin の値 = 前と同じ）
+    const S = J ? J.sh : right ? [1110, 1260] : [1890, 1260], E = J ? J.el : right ? [1038.5, 1825] : [1961.5, 1825], W = J ? J.wr : right ? [794, 2665.8] : [2206, 2665.6], sg = right ? 1 : -1;
     const rot = (o, c, deg) => { const a = deg * DEG, cs = Math.cos(a), sn = Math.sin(a), rx = o[0] - c[0], ry = o[1] - c[1]; o[0] = c[0] + rx * cs - ry * sn; o[1] = c[1] + rx * sn + ry * cs; };
     return { cell: 30, deform: (x, y, out) => {
       const t = WBS.t; out[0] = x; out[1] = y;
@@ -1805,6 +1836,13 @@ function eyePart(L, key) {
     // 実験 54c（model.json の keyEyeWhiteFade: [消えきる開き, 見えきる開き]。書かなければ 0.05〜0.16 = 前と同じ。ためし: URL の kwf=0.02,0.06）:
     // 閉じる直前に、白目と瞳を薄くする幅。広いと、細く開いた目の中身が、半透明に透けて見える
     if (n.startsWith('白目')) { const a0 = p.alpha || one; p.alpha = () => a0() * (e.ke ? sstep(KWF[0], KWF[1], e.ke.apert) : sstep(0.01, 0.08, e.open)); }
+    // model.json の eyeOpenClip（書かなければ無し = 前と同じ）: 数（0〜1。白目を縮める強さ。工作台は 1）。細めた目（ジト目・怒り・困り・にこ）で、白目（= 瞳を切り抜く型）を、
+    // 目の開きに合わせて、下まぶた寄り（高さの 84%）へ縦に縮める。縮めないと、瞳が、上まつげの下へ出て、肌の上に見える（工作台は 開き比 openR で同じことをしている）
+    if (n.startsWith('白目') && model.eyeOpenClip > 0 && p.deform) {
+      const d0 = p.deform, ay = L.y + L.h * (model.eyeOpenAnchor ?? 0.84), kk = model.eyeOpenClip;   // eyeOpenAnchor: 縮める時の 動かさない高さ（白目の高さの 割合。小さいほど 下のふちも 上がる。書かなければ 工作台と同じ 0.84）
+      p.deform = (x, y, out) => { let F2; try { F2 = F; } catch (_) { F2 = {}; }   // F は あとで 作られる（作る前に 呼ばれても 落ちない）
+        const ap = Math.min(e.ke ? clamp(e.ke.apert, 0.3, 1) : 1, 1 - 0.52 * (F2.eyeJito || 0), 1 - 0.44 * Math.max(F2.eyeTilt || 0, 0), 1 - 0.24 * Math.max(-(F2.eyeTilt || 0), 0)), r = 1 - (1 - ap) * kk;   d0(x, ay + (y - ay) * r, out); };   // 係数は工作台の開き比（ジト目 0.48・怒り 0.56・困り 0.76）
+    }
     if (e.hasClosed) { const a1 = p.alpha || one; p.alpha = () => a1() * e.ob; }   // 清書した閉じ目（と、途中のコマ）と入れ替わる
   }
   return p;
